@@ -13,6 +13,9 @@
 #include "m4a_reverb.h"
 #include "voicegroup_loader.h"
 #include "m4a_gui.h"
+#ifdef PORYAAAA_AU
+#include "au/AUHost.h"
+#endif
 
 /*
  * M4A VSTi Plugin - CLAP implementation
@@ -46,7 +49,7 @@ static const clap_plugin_descriptor_t s_descriptor = {
 /* ---- Config file ---- */
 
 /*
- * Directory of the loaded .clap file, set during entry_init.
+ * Directory of the loaded plug-in, set during entry_init.
  * Used to find poryaaaa.cfg in the same directory as the plugin.
  */
 static char s_pluginDir[512] = {0};
@@ -55,7 +58,7 @@ static char s_pluginDir[512] = {0};
 static const char *s_pluginLogPath = NULL;
 
 /*
- * Load settings from poryaaaa.cfg placed next to the .clap file.
+ * Load settings from poryaaaa.cfg placed next to the plug-in.
  *
  * The config file uses simple key=value lines, one per line.
  * Lines starting with '#' are comments and are ignored.
@@ -222,7 +225,7 @@ static bool plugin_init(const clap_plugin_t *plugin)
     data->activated = false;
     data->gui = NULL;
     data->guiTimerId = CLAP_INVALID_ID;
-    /* Load defaults from config file placed next to the .clap */
+    /* Load defaults from config file placed next to the plug-in */
     load_config_file(data);
     hq_snap_pcm_mode(data);
     /* Forward the log path into the voicegroup loader so it can emit diagnostics */
@@ -261,19 +264,37 @@ static bool plugin_activate(const clap_plugin_t *plugin, double sample_rate,
      * until a block says otherwise. */
     data->transportWasPlaying = false;
 
-    /* If voicegroup is configured, load it */
+    /* Reload can also clear the project. Never keep the previous bank in
+     * the editor when the new engine has no bank. */
+    if (data->loadedVg) {
+        voicegroup_free(data->loadedVg);
+        data->loadedVg = NULL;
+    }
     if (data->projectRoot[0] && data->voicegroupName[0]) {
-        if (data->loadedVg) {
-            voicegroup_free(data->loadedVg);
-            data->loadedVg = NULL;
-        }
         data->loadedVg = voicegroup_load(data->projectRoot, data->voicegroupName,
                                          &data->loaderConfig);
+    }
+#ifdef PORYAAAA_AU
+    /* Give a new Logic track an audible program without shipping game data.
+     * A missing or invalid project must never silently play the preview. */
+    if (!data->projectRoot[0] && !data->voicegroupName[0]) {
+        data->loadedVg = calloc(1, sizeof(LoadedVoiceGroup));
         if (data->loadedVg) {
-            m4a_engine_set_voicegroup(&data->engine, data->loadedVg->voices);
-            memcpy(data->originalVoices, data->loadedVg->voices, sizeof(data->originalVoices));
-            memset(data->voiceOverrides, 0, sizeof(data->voiceOverrides));
+            data->loadedVg->voices[0] = (ToneData){
+                .type = VOICE_SQUARE_2, .key = 60, .wavePointer = (uint32_t *)(uintptr_t)2,
+                .attack = 0, .decay = 2, .sustain = 9, .release = 1
+            };
         }
+    }
+#endif
+    if (data->loadedVg) {
+        m4a_engine_set_voicegroup(&data->engine, data->loadedVg->voices);
+#ifdef PORYAAAA_AU
+        /* Logic can send notes without a preceding MIDI Program Change. */
+        m4a_engine_refresh_voices(&data->engine);
+#endif
+        memcpy(data->originalVoices, data->loadedVg->voices, sizeof(data->originalVoices));
+        memset(data->voiceOverrides, 0, sizeof(data->voiceOverrides));
     }
 
     data->activated = true;
@@ -722,6 +743,38 @@ static void plugin_log(const char *fmt, ...)
 
 /* ---- Timer support extension ---- */
 
+static void apply_gui_settings(M4APluginData *data, const M4AGuiSettings *gs)
+{
+    data->reverbAmount     = gs->reverbAmount;
+    data->masterVolume     = gs->masterVolume;
+    data->songMasterVolume = gs->songMasterVolume;
+    data->maxPcmChannels   = gs->maxPcmChannels;
+    data->respectBaseMidiKey = gs->respectBaseMidiKey;
+    data->portamentoEnabled  = gs->portamentoEnabled;
+    data->pwmEnabled         = gs->pwmEnabled;
+    data->hqMixer            = gs->hqMixer;
+    /* Applied by plugin_process at its next block (it may flush the queue,
+     * which must not race the audio thread). */
+    data->eventLatchMode     = gs->eventLatchMode;
+    data->polyDebugInvert    = gs->polyDebugInvert;
+    data->pcmFreqMode        = gs->pcmFreqMode;
+    hq_snap_pcm_mode(data);
+
+    if (data->activated) {
+        data->engine.masterVolume = gs->masterVolume;
+        m4a_engine_set_song_volume(&data->engine, gs->songMasterVolume);
+        data->engine.maxPcmChannels = gs->maxPcmChannels;
+        data->engine.respectBaseMidiKey = gs->respectBaseMidiKey;
+        m4a_engine_set_portamento_enabled(&data->engine, gs->portamentoEnabled);
+        m4a_engine_set_pwm_enabled(&data->engine, gs->pwmEnabled);
+        m4a_engine_set_poly_debug_invert(&data->engine, gs->polyDebugInvert);
+        /* Like the mix rate: the mixer switch clears the HQ mix buffer, so
+         * a block in flight may carry one disturbed frame. */
+        apply_mixer_settings(data);
+        m4a_reverb_set_amount(&data->engine.reverb, gs->reverbAmount);
+    }
+}
+
 static void timer_on_timer(const clap_plugin_t *plugin, clap_id timer_id)
 {
     M4APluginData *data = (M4APluginData *)plugin->plugin_data;
@@ -736,64 +789,37 @@ static void timer_on_timer(const clap_plugin_t *plugin, clap_id timer_id)
     /* Render one GUI frame */
     m4a_gui_tick(data->gui);
 
-    /* Handle voice restore requests from the voice editor */
+    /* Collect pending edits before touching the audio engine. */
     int restoreIdx;
-    bool voicesChanged = false;
-    while (m4a_gui_poll_voice_restore(data->gui, &restoreIdx)) {
-        if (data->loadedVg && restoreIdx >= 0 && restoreIdx < VOICEGROUP_SIZE) {
-            data->loadedVg->voices[restoreIdx] = data->originalVoices[restoreIdx];
-            data->voiceOverrides[restoreIdx] = false;
-            voicesChanged = true;
-        }
-    }
-
-    /* If any voice was edited or restored, refresh active tracks */
-    if (m4a_gui_poll_voices_dirty(data->gui))
-        voicesChanged = true;
-    if (voicesChanged && data->activated)
-        m4a_engine_refresh_voices(&data->engine);
-
-    /* Reset polyphony-overflow statistics if the user clicked Reset.  The
-     * engine struct is embedded in M4APluginData, so this is safe even while
-     * the plugin is deactivated. */
-    if (m4a_gui_poll_poly_reset(data->gui))
-        m4a_engine_reset_poly_stats(&data->engine);
-
-    /* Apply any settings the user changed */
+    bool restoreVoice = m4a_gui_poll_voice_restore(data->gui, &restoreIdx);
+    bool voicesChanged = m4a_gui_poll_voices_dirty(data->gui);
+    bool resetStats = m4a_gui_poll_poly_reset(data->gui);
     M4AGuiSettings gs;
     bool reloadVoicegroup = false;
-    if (!m4a_gui_poll_changes(data->gui, &gs, &reloadVoicegroup))
+    bool settingsChanged = m4a_gui_poll_changes(data->gui, &gs, &reloadVoicegroup);
+    if (!restoreVoice && !voicesChanged && !resetStats && !settingsChanged)
         return;
 
-    /* Immediate audio settings - safe to write since they're byte-sized */
-    data->reverbAmount     = gs.reverbAmount;
-    data->masterVolume     = gs.masterVolume;
-    data->songMasterVolume = gs.songMasterVolume;
-    data->maxPcmChannels   = gs.maxPcmChannels;
-    data->respectBaseMidiKey = gs.respectBaseMidiKey;
-    data->portamentoEnabled  = gs.portamentoEnabled;
-    data->pwmEnabled         = gs.pwmEnabled;
-    data->hqMixer            = gs.hqMixer;
-    /* Applied by plugin_process at its next block (it may flush the queue,
-     * which must not race the audio thread). */
-    data->eventLatchMode     = gs.eventLatchMode;
-    data->polyDebugInvert    = gs.polyDebugInvert;
-    data->pcmFreqMode        = gs.pcmFreqMode;
-    hq_snap_pcm_mode(data);
-
-    if (data->activated) {
-        data->engine.masterVolume = gs.masterVolume;
-        m4a_engine_set_song_volume(&data->engine, gs.songMasterVolume);
-        data->engine.maxPcmChannels = gs.maxPcmChannels;
-        data->engine.respectBaseMidiKey = gs.respectBaseMidiKey;
-        m4a_engine_set_portamento_enabled(&data->engine, gs.portamentoEnabled);
-        m4a_engine_set_pwm_enabled(&data->engine, gs.pwmEnabled);
-        m4a_engine_set_poly_debug_invert(&data->engine, gs.polyDebugInvert);
-        /* Like the mix rate: the mixer switch clears the HQ mix buffer, so
-         * a block in flight may carry one disturbed frame. */
-        apply_mixer_settings(data);
-        m4a_reverb_set_amount(&data->engine.reverb, gs.reverbAmount);
+#ifdef PORYAAAA_AU
+    au_begin_engine_edit(data->host);
+#endif
+    if (restoreVoice && data->loadedVg && restoreIdx >= 0 && restoreIdx < VOICEGROUP_SIZE) {
+        data->loadedVg->voices[restoreIdx] = data->originalVoices[restoreIdx];
+        data->voiceOverrides[restoreIdx] = false;
+        voicesChanged = true;
     }
+    if (voicesChanged && data->activated)
+        m4a_engine_refresh_voices(&data->engine);
+    if (resetStats)
+        m4a_engine_reset_poly_stats(&data->engine);
+    if (settingsChanged)
+        apply_gui_settings(data, &gs);
+#ifdef PORYAAAA_AU
+    au_end_engine_edit(data->host);
+#endif
+
+    if (!settingsChanged)
+        return;
 
     if (reloadVoicegroup) {
         /* Update paths, then ask the host to deactivate/reactivate so the new

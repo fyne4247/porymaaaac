@@ -3,6 +3,7 @@ build-windows/
 build_pugl/
 *.wav
 *.clap
+*.component
 *.o
 *.d
 poryaaaa.cfg

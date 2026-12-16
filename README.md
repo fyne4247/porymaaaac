@@ -10,6 +10,7 @@ Poryaaaa accurately emulates both the m4a engine and the GBA hardware it runs on
 
 These are the available poryaaaa tools:
 
+- **`poryaaaa.component`** is a macOS Audio Unit instrument for [Logic Pro](#audio-unit-in-logic-pro-macos) and other AUv2 hosts. It includes the synth and its editor.
 - **`poryaaaa.clap`**: a CLAP instrument plugin. Insert it on a MIDI track in your DAW and hear the GBA-accurate audio in real time as you compose.
 - **`poryaaaa_standalone(.exe)`**: a standalone GUI that wraps the CLAP plugin. It receives MIDI from any connected device or virtual cable and plays audio through your speakers.
 - **`poryaaaa_render(.exe)`**: a standalone command-line renderer. Feed it a MIDI file, a compiled song (`mid2agb` output, or any song `.s` from the project) or a Pokémon cry; it outputs a WAV file and/or plays audio through your speakers. Supports looping with configurable repeat count and fadeout.
@@ -129,10 +130,20 @@ aconnect <source_port> <poryaaaa_port>
 
 Caveat: I haven't actually tested this on Linux.  It theoretically works...
 
+### Audio Unit in Logic Pro (macOS)
+
+1. [Build the Audio Unit](#building-the-macos-audio-unit) and copy the whole `poryaaaa.component` bundle into `~/Library/Audio/Plug-Ins/Components/`. In Finder, press **Shift-Command-G** to go to that folder. No separate CLAP installation is needed.
+2. Open Logic Pro and create a **Software Instrument** track. In its **Instrument** slot, choose **AU Instruments → Fyne → Poryaaaa → Stereo**. If the instrument is missing, reopen Logic and [rescan it in Plug-in Manager](https://support.apple.com/en-ca/122179).
+3. Play a MIDI keyboard or use **Window → Show Musical Typing**. With both project fields empty, program 0 plays a single built-in square wave. No game files are bundled.
+4. For project sounds, open **General**. Enter the full path to the project folder containing `sound` in **Project Root** and a voicegroup name such as `petalburg` in **Voicegroup**. Click **Reload** and check for **Voicegroup loaded**. MIDI Program Change messages select other instruments in the group.
+
+The AU saves the project path, voicegroup name and playback settings with the song. Keep the source files accessible when reopening it. Individual voice edits are temporary. To set defaults for new tracks, place an optional [`poryaaaa.cfg`](#plugin-config-reference) alongside `poryaaaa.component` in the Components folder. Leave the signed bundle intact.
+
 ### CLAP plugin in a DAW
 
 1. Copy `poryaaaa.clap` to your DAW's CLAP plugin directory.
-   - e.g. On Windows, `%APPDATA%\CLAP` or `C:\Program Files\Common Files\CLAP`
+   - On macOS, use `~/Library/Audio/Plug-Ins/CLAP/` for a CLAP host. For Logic Pro, follow the [Audio Unit instructions](#audio-unit-in-logic-pro-macos).
+   - On Windows, `%APPDATA%\CLAP` or `C:\Program Files\Common Files\CLAP`
 2. Copy `poryaaaa.cfg.example` to the **same directory** as the `.clap` file and rename it `poryaaaa.cfg`.
 3. Edit the config to point at your project:
    ```ini
@@ -181,11 +192,39 @@ The plugin opens a settings panel built with [Dear ImGui](https://github.com/oco
 - **Polyphony** tab — realtime monitor for debugging polyphony overflow
 - **Options** menu — toggle the opt-in effect features (Respect Base MIDI Key, Portamento, Pulse-Width Modulation), **HQ Mixer (ipatix)**, and choose **Quantize to GBA Frames** (Follow Transport / Always / Never); hover an item for help text. Changes take effect immediately (the quantize choice at the next audio block) and are saved per project.
 
-On Windows the GUI is embedded inside the DAW's FX window. On Linux/macOS it opens as a floating window.
+The Audio Unit embeds the editor in the macOS host. The CLAP plug-in requests an embedded editor and also supports a floating window.
 
 ## Building
 
-Requires CMake 3.16+, a C11/C++17 compiler, and the following development libraries on Linux:
+Use CMake 3.27 or newer and a C11/C++17 compiler. From the repository root, fetch the pinned dependencies once.
+
+```bash
+git submodule update --init --recursive
+```
+
+### Building the macOS Audio Unit
+
+Install the Xcode Command Line Tools and CMake. The first configuration downloads Apple's AudioUnitSDK. These commands build a universal component for Apple silicon and Intel Macs with a macOS 11 deployment target. They skip the standalone app and leave the installed plug-ins alone.
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+    -DPORYAAAA_BUILD_STANDALONE=OFF \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+    -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+cmake --build build --target check-au --parallel 4
+```
+
+`check-au` builds and locally signs `build/poryaaaa.component`, checks its signature and runs MIDI, audio and project recall tests. To exercise the editor in a desktop session, run `./build/poryaaaa_au_tests "$PWD/build/poryaaaa.component" --editor`. The build is for local use and has no Developer ID signature or notarization. To skip the AU when building the other tools, set `-DPORYAAAA_BUILD_AU=OFF`.
+
+After [installing the component](#audio-unit-in-logic-pro-macos), run Apple's validator from Terminal.
+
+```bash
+auval -v aumu Pory Fyne -strict
+```
+
+### Building the other tools
+
+On Linux, install the following development libraries.
 
 ```bash
 sudo apt-get install build-essential cmake pkg-config
@@ -201,6 +240,7 @@ This produces the following targets:
 
 | Target | Output | Description |
 |--------|--------|-------------|
+| `poryaaaa-au` | `poryaaaa.component` | macOS Audio Unit instrument |
 | `poryaaaa` | `poryaaaa.clap` | CLAP instrument plugin |
 | `poryaaaa-standalone` | `poryaaaa_standalone(.exe)` | Standalone GUI |
 | `poryaaaa_render` | `poryaaaa_render(.exe)` | Standalone renderer |

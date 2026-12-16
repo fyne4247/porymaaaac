@@ -179,8 +179,14 @@ void ImGui_ImplPugl_NewFrame()
 
     // Update display size from the current view frame
     PuglArea size = puglGetSizeHint(bd->View, PUGL_CURRENT_SIZE);
-    io.DisplaySize = ImVec2((float)size.width, (float)size.height);
-    io.DisplayFramebufferScale = ImVec2(1.0f, 1.0f);
+    float scale = 1.0f;
+#ifdef PORYAAAA_AU
+    // The AU's NSView and ImGui use points, Pugl uses backing pixels.
+    const float backingScale = (float)puglGetScaleFactor(bd->View);
+    if (backingScale > 1.0f) scale = backingScale;
+#endif
+    io.DisplaySize = ImVec2(size.width / scale, size.height / scale);
+    io.DisplayFramebufferScale = ImVec2(scale, scale);
 
     // Update time
     double currentTime = puglGetTime(puglGetWorld(bd->View));
@@ -256,7 +262,8 @@ void ImGui_ImplPugl_ProcessEvent(const PuglEvent* event)
 
     case PUGL_MOTION:
         UpdateModifiers(io, event->motion.state);
-        io.AddMousePosEvent((float)event->motion.x, (float)event->motion.y);
+        io.AddMousePosEvent((float)event->motion.x / io.DisplayFramebufferScale.x,
+                            (float)event->motion.y / io.DisplayFramebufferScale.y);
         break;
 
     case PUGL_SCROLL:

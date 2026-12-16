@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(poryaaaa C CXX)
 
-# Objective-C/C++ are only needed for the macOS Pugl backend (mac.m, mac_gl.m).
+# Objective-C/C++ are only needed for macOS (the Pugl backend and the Audio Unit).
 # Enabling them unconditionally in project() forces every platform to have an
 # Objective-C compiler, which breaks Linux/Windows configuration.
 if(APPLE)
@@ -96,8 +96,8 @@ set(ENGINE_SOURCES
     plugin/voicegroup_loader.c
 )
 
-# ---- CLAP Plugin ----
-add_library(poryaaaa MODULE
+# The AU contains its own copy of the instrument, including the editor.
+set(PLUGIN_SOURCES
     plugin/m4a_plugin.c
     plugin/m4a_gui.cpp
     ${ENGINE_SOURCES}
@@ -105,12 +105,16 @@ add_library(poryaaaa MODULE
     ${PUGL_SOURCES}
 )
 
-target_include_directories(poryaaaa PRIVATE
+set(PLUGIN_INCLUDE_DIRS
     plugin
     ${IMGUI_DIR}
     ${IMGUI_DIR}/backends
     ${PUGL_DIR}/include
 )
+
+# ---- CLAP Plugin ----
+add_library(poryaaaa MODULE ${PLUGIN_SOURCES})
+target_include_directories(poryaaaa PRIVATE ${PLUGIN_INCLUDE_DIRS})
 
 # Build Pugl as a static library (not a DLL) on all platforms
 target_compile_definitions(poryaaaa PRIVATE PUGL_STATIC)
@@ -144,14 +148,16 @@ elseif(APPLE)
     set_target_properties(poryaaaa PROPERTIES
         BUNDLE TRUE
         BUNDLE_EXTENSION "clap"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_CURRENT_SOURCE_DIR}/plugin/Info.plist"
     )
-    # MACOSX_BUNDLE_INFO_PLIST only works for MACOSX_BUNDLE (app bundles).
-    # For a generic BUNDLE (.clap), copy Info.plist manually.
-    add_custom_command(TARGET poryaaaa POST_BUILD
-        COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "${CMAKE_CURRENT_SOURCE_DIR}/plugin/Info.plist"
-            "$<TARGET_BUNDLE_CONTENT_DIR:poryaaaa>/Info.plist"
-    )
+endif()
+
+# ---- Audio Unit instrument for macOS ----
+if(APPLE)
+    option(PORYAAAA_BUILD_AU "Build the Logic Pro Audio Unit" ON)
+    if(PORYAAAA_BUILD_AU)
+        include(plugin/au/AudioUnit.cmake)
+    endif()
 endif()
 
 # ---- Standalone Test (WAV export) ----
@@ -220,47 +226,40 @@ add_executable(poryaaaa_song_tests
 target_include_directories(poryaaaa_song_tests PRIVATE plugin)
 
 # ---- Standalone (clap-wrapper) ----
-add_executable(poryaaaa-standalone
-    plugin/m4a_plugin.c
-    plugin/m4a_gui.cpp
-    ${ENGINE_SOURCES}
-    ${IMGUI_SOURCES}
-    ${PUGL_SOURCES}
-)
-target_include_directories(poryaaaa-standalone PRIVATE
-    plugin
-    ${IMGUI_DIR}
-    ${IMGUI_DIR}/backends
-    ${PUGL_DIR}/include
-)
-set_target_properties(poryaaaa-standalone PROPERTIES
-    LINKER_LANGUAGE CXX
-)
+# macOS AU-only builds don't require Xcode's Interface Builder or RtAudio/RtMidi.
+option(PORYAAAA_BUILD_STANDALONE "Build the standalone application" ON)
+if(PORYAAAA_BUILD_STANDALONE)
+    add_executable(poryaaaa-standalone ${PLUGIN_SOURCES})
+    target_include_directories(poryaaaa-standalone PRIVATE ${PLUGIN_INCLUDE_DIRS})
+    set_target_properties(poryaaaa-standalone PROPERTIES
+        LINKER_LANGUAGE CXX
+    )
 
-# Build Pugl as a static library (not a DLL) on all platforms
-target_compile_definitions(poryaaaa-standalone PRIVATE PUGL_STATIC)
-target_link_libraries(poryaaaa-standalone PRIVATE clap)
+    # Build Pugl as a static library (not a DLL) on all platforms
+    target_compile_definitions(poryaaaa-standalone PRIVATE PUGL_STATIC)
+    target_link_libraries(poryaaaa-standalone PRIVATE clap)
 
-if(UNIX AND NOT APPLE)
-    target_link_libraries(poryaaaa-standalone PRIVATE m GL X11 Xcursor Xrandr Xext)
-elseif(APPLE)
-    target_link_libraries(poryaaaa-standalone PRIVATE "-framework OpenGL" "-framework Cocoa" "-framework CoreVideo")
-elseif(WIN32)
-    target_link_libraries(poryaaaa-standalone PRIVATE opengl32 dwmapi -static-libgcc -static-libstdc++)
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(poryaaaa-standalone PRIVATE m GL X11 Xcursor Xrandr Xext)
+    elseif(APPLE)
+        target_link_libraries(poryaaaa-standalone PRIVATE "-framework OpenGL" "-framework Cocoa" "-framework CoreVideo")
+    elseif(WIN32)
+        target_link_libraries(poryaaaa-standalone PRIVATE opengl32 dwmapi -static-libgcc -static-libstdc++)
+    endif()
+
+    target_add_standalone_wrapper(
+        TARGET poryaaaa-standalone
+        OUTPUT_NAME "poryaaaa_standalone"
+        STATICALLY_LINKED_CLAP_ENTRY TRUE
+        PLUGIN_ID "com.huderlem.poryaaaa"
+    )
+    set_target_properties(poryaaaa-standalone PROPERTIES OUTPUT_NAME "poryaaaa_standalone")
 endif()
-
-target_add_standalone_wrapper(
-    TARGET poryaaaa-standalone
-    OUTPUT_NAME "poryaaaa_standalone"
-    STATICALLY_LINKED_CLAP_ENTRY TRUE
-    PLUGIN_ID "com.huderlem.poryaaaa"
-)
-set_target_properties(poryaaaa-standalone PROPERTIES OUTPUT_NAME "poryaaaa_standalone")
 
 # clap-wrapper's native Win32 standalone requires WinRT/WIL (MSVC/Clang only).
 # For MinGW, replace the generic wrapasstandalone.cpp with our own lightweight
 # Win32 entry point that handles GUI hosting and timer firing.
-if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+if(PORYAAAA_BUILD_STANDALONE AND WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     get_target_property(_sa_sources poryaaaa-standalone SOURCES)
     list(FILTER _sa_sources EXCLUDE REGEX "wrapasstandalone\\.cpp$")
     set_target_properties(poryaaaa-standalone PROPERTIES SOURCES "${_sa_sources}")
@@ -270,7 +269,7 @@ if(WIN32 AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     )
 endif()
 
-if(UNIX AND NOT APPLE)
+if(PORYAAAA_BUILD_STANDALONE AND UNIX AND NOT APPLE)
     get_target_property(_sa_sources_lin poryaaaa-standalone SOURCES)
     list(FILTER _sa_sources_lin EXCLUDE REGEX "wrapasstandalone\\.cpp$")
     set_target_properties(poryaaaa-standalone PROPERTIES SOURCES "${_sa_sources_lin}")
