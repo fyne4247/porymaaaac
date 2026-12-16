@@ -29,12 +29,17 @@ that tree is vendored here.
 
 | Path | Project | License |
 |---|---|---|
-| `third_party/pugl/` | [Pugl](https://github.com/lv2/pugl) | ISC |
+| `third_party/pugl/` | [Pugl](https://github.com/lv2/pugl) | [ISC](licenses/Pugl.txt) |
 | `third_party/miniaudio.h` | [miniaudio](https://miniaud.io) | Public domain or MIT-0 (at your option; statement at the end of the file) |
 | `third_party/mid2agb/` | mid2agb from [pokeemerald](https://github.com/pret/pokeemerald) tools | MIT (`third_party/mid2agb/LICENSE`) |
 | `imgui/` (submodule) | [Dear ImGui](https://github.com/ocornut/imgui) | MIT (`imgui/LICENSE.txt`) |
 | `clap-sdk/` (submodule) | [CLAP](https://github.com/free-audio/clap) | MIT |
 | `clap-wrapper/` (submodule) | [clap-wrapper](https://github.com/free-audio/clap-wrapper) | MIT |
+
+The macOS Audio Unit also links [Apple AudioUnitSDK 1.1.0](https://github.com/apple/AudioUnitSDK/tree/AudioUnitSDK-1.1.0)
+under the [Apache License 2.0](https://github.com/apple/AudioUnitSDK/blob/AudioUnitSDK-1.1.0/LICENSE.txt).
+The SDK is downloaded at build time. Its license and the other notices ship in
+`poryaaaa.component/Contents/Resources/Licenses`.
 
 ## Reference material
 

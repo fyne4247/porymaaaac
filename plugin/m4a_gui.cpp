@@ -46,6 +46,9 @@ static void gui_log(const char *fmt, ...)
 /* Our C interface */
 #include "m4a_gui.h"
 #include "m4a_engine.h"
+#ifdef PORYAAAA_AU
+#include "au/AUHost.h"
+#endif
 
 /* CLAP GUI extension (for notifying host when floating window closes) */
 #include <clap/ext/gui.h>
@@ -204,10 +207,15 @@ static void render_general_tab(M4AGuiState *gui)
     ImGui::AlignTextToFramePadding();
     ImGui::Text("Status:      ");
     ImGui::SameLine();
-    if (gui->settings.voicegroupLoaded)
-        ImGui::TextColored(ImVec4(0.2f, 0.9f, 0.2f, 1.0f), "Voicegroup loaded");
-    else
+    if (!gui->settings.voicegroupLoaded) {
         ImGui::TextColored(ImVec4(0.9f, 0.35f, 0.35f, 1.0f), "Voicegroup not loaded");
+#ifdef PORYAAAA_AU
+    } else if (!gui->settings.projectRoot[0] && !gui->settings.voicegroupName[0]) {
+        ImGui::TextColored(ImVec4(0.3f, 0.75f, 1.0f, 1.0f), "Built-in square wave (program 0)");
+#endif
+    } else {
+        ImGui::TextColored(ImVec4(0.2f, 0.9f, 0.2f, 1.0f), "Voicegroup loaded");
+    }
 
     ImGui::Spacing();
 
@@ -268,6 +276,17 @@ static void render_general_tab(M4AGuiState *gui)
             "Sample rate for PCM (DirectSound) instruments.\n"
             "Vanilla Pokemon games use 13379 Hz.");
     }
+
+#ifdef PORYAAAA_AU
+    if (!gui->settings.voicegroupLoaded || !gui->settings.projectRoot[0]) {
+        ImGui::Spacing();
+        ImGui::SeparatorText("Project Sounds");
+        ImGui::TextWrapped("Enter the full path to the project folder containing sound "
+                           "and a voicegroup name such as petalburg. Click Reload.");
+        ImGui::Spacing();
+        ImGui::TextDisabled("Clear both fields and reload for the square wave.");
+    }
+#endif
 }
 
 static void render_voices_tab(M4AGuiState *gui)
@@ -287,7 +306,13 @@ static void render_voices_tab(M4AGuiState *gui)
     if (gui->selectedVoice > 127) gui->selectedVoice = 127;
 
     int idx = gui->selectedVoice;
+#ifdef PORYAAAA_AU
+    // Keep intermediate widget edits private until the entire voice is ready.
+    ToneData edited = gui->liveVoices[idx];
+    ToneData *voice = &edited;
+#else
     ToneData *voice = &gui->liveVoices[idx];
+#endif
     uint8_t type = voice->type;
 
     /* Type label */
@@ -379,6 +404,11 @@ static void render_voices_tab(M4AGuiState *gui)
     }
 
     if (changed) {
+#ifdef PORYAAAA_AU
+        au_begin_engine_edit(gui->host);
+        gui->liveVoices[idx] = edited;
+        au_end_engine_edit(gui->host);
+#endif
         gui->voiceOverrides[idx] = true;
         gui->voicesDirty = true;
     }
@@ -740,7 +770,7 @@ static void render_frame(M4AGuiState *gui)
     uint32_t fbH = gui->cachedHeight;
 
     ImGui::SetNextWindowPos(ImVec2(0, 0));
-    ImGui::SetNextWindowSize(ImVec2((float)fbW, (float)fbH));
+    ImGui::SetNextWindowSize(ImGui::GetIO().DisplaySize);
 
     ImGuiWindowFlags wflags =
         ImGuiWindowFlags_NoTitleBar      |
@@ -797,6 +827,11 @@ static PuglStatus pugl_event_handler(PuglView *view, const PuglEvent *event)
     if (!gui)
         return PUGL_SUCCESS;
 
+#ifdef PORYAAAA_AU
+    // Keep the voice and sample pointers alive if a host restores a preset
+    // while Pugl is drawing the editor or servicing its timer.
+    std::lock_guard guard(auEditorMutex(gui->host));
+#endif
     ImGui::SetCurrentContext(gui->imguiCtx);
 
     switch (event->type)
@@ -804,7 +839,12 @@ static PuglStatus pugl_event_handler(PuglView *view, const PuglEvent *event)
     case PUGL_REALIZE:
         /* GL context is now current — initialize OpenGL ImGui backend */
         if (!gui->glInited) {
+#ifdef PORYAAAA_AU
+            // Use ImGui's macOS shader version for Apple's 3.2 core context.
+            ImGui_ImplOpenGL3_Init();
+#else
             ImGui_ImplOpenGL3_Init("#version 330 core");
+#endif
             gui->glInited = true;
         }
         break;
@@ -948,7 +988,15 @@ M4AGuiState *m4a_gui_create(const clap_host_t *host, const M4AGuiSettings *initi
     puglSetViewHint(gui->view, PUGL_CONTEXT_PROFILE,       PUGL_OPENGL_CORE_PROFILE);
     puglSetViewHint(gui->view, PUGL_DOUBLE_BUFFER,         1);
     puglSetViewHint(gui->view, PUGL_RESIZABLE,             1);
-    puglSetSizeHint(gui->view, PUGL_DEFAULT_SIZE, (PuglSpan)GUI_W, (PuglSpan)GUI_H);
+#ifdef PORYAAAA_AU
+    /* AU hosts measure the editor in points. Pugl specifies backing pixels. */
+    const double scale = puglGetScaleFactor(gui->view);
+    if (scale > 1) {
+        gui->cachedWidth  = (uint32_t)(GUI_W * scale);
+        gui->cachedHeight = (uint32_t)(GUI_H * scale);
+    }
+#endif
+    puglSetSizeHint(gui->view, PUGL_DEFAULT_SIZE, gui->cachedWidth, gui->cachedHeight);
     puglSetSizeHint(gui->view, PUGL_MIN_SIZE,     (PuglSpan)200,   (PuglSpan)150);
     puglSetViewString(gui->view, PUGL_WINDOW_TITLE, "poryaaaa");
 

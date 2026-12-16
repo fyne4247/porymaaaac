@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>poryaaaa</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.github.fyne4247.porymaaaac.au</string>
+    <key>CFBundleName</key>
+    <string>Poryaaaa</string>
+    <key>CFBundlePackageType</key>
+    <string>BNDL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>AudioComponents</key>
+    <array>
+        <dict>
+            <key>name</key>
+            <string>Fyne: Poryaaaa</string>
+            <key>description</key>
+            <string>GBA m4a software instrument</string>
+            <key>factoryFunction</key>
+            <string>PoryaaaaAUFactory</string>
+            <key>type</key>
+            <string>aumu</string>
+            <key>subtype</key>
+            <string>Pory</string>
+            <key>manufacturer</key>
+            <string>Fyne</string>
+            <key>version</key>
+            <integer>256</integer>
+            <key>tags</key>
+            <array>
+                <string>Synthesizer</string>
+                <string>Sampler</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>
