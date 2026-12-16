@@ -2,6 +2,8 @@
 
 Poryaaaa is an audio synthesizer that emulates the GBA's m4a sound engine.  It's compatible with the [pokeemerald](https://github.com/pret/pokeemerald) and [pokefirered](https://github.com/pret/pokefirered) decompilation projects.
 
+**Using Logic Pro on a Mac?** [Install the Audio Unit](#audio-unit-in-logic-pro-macos) by double-clicking `Install Poryaaaa AU.command` in the downloaded project folder.
+
 ## Overview
 
 Composing custom music for Pokémon GBA games used to require a slow creative loop: write notes in a DAW, export midi file, build the ROM, and test in an emulator.  Without a synth like poryaaaa, the DAW's audio will sound very different from how it sounds in-game on the GBA. This project eliminates that painful gap by emulating the m4a engine and loading audio data (e.g. voicegroups, samples) directly from the decomp project's files.
@@ -132,12 +134,32 @@ Caveat: I haven't actually tested this on Linux.  It theoretically works...
 
 ### Audio Unit in Logic Pro (macOS)
 
-1. [Build the Audio Unit](#building-the-macos-audio-unit) and copy the whole `poryaaaa.component` bundle into `~/Library/Audio/Plug-Ins/Components/`. In Finder, press **Shift-Command-G** to go to that folder. No separate CLAP installation is needed.
-2. Open Logic Pro and create a **Software Instrument** track. In its **Instrument** slot, choose **AU Instruments → Fyne → Poryaaaa → Stereo**. If the instrument is missing, reopen Logic and [rescan it in Plug-in Manager](https://support.apple.com/en-ca/122179).
-3. Play a MIDI keyboard or use **Window → Show Musical Typing**. With both project fields empty, program 0 plays a single built-in square wave. No game files are bundled.
-4. For project sounds, open **General**. Enter the full path to the project folder containing `sound` in **Project Root** and a voicegroup name such as `petalburg` in **Voicegroup**. Click **Reload** and check for **Voicegroup loaded**. MIDI Program Change messages select other instruments in the group.
+The Audio Unit (AU) is a stereo software instrument for Logic Pro. It includes the synth and editor. You can start playing without installing a separate CLAP plug-in or downloading any game files.
 
-The AU saves the project path, voicegroup name and playback settings with the song. Keep the source files accessible when reopening it. Individual voice edits are temporary. To set defaults for new tracks, place an optional [`poryaaaa.cfg`](#plugin-config-reference) alongside `poryaaaa.component` in the Components folder. Leave the signed bundle intact.
+#### Install on your Mac
+
+1. **Set up the build tools once.** Open Terminal and run `xcode-select --install` to get [Apple’s Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/). If they’re already installed, continue. Install [CMake 3.27 or newer](https://cmake.org/download/) by dragging **CMake.app** into **Applications**. If you use Homebrew, `brew install cmake` also works.
+2. **Get the whole project.** On GitHub, choose **Code → Download ZIP**, then double-click the ZIP to expand it. A Git clone also works. Keep the installer in the folder next to this README.
+3. **Build and install.** Save your work and quit Logic Pro before updating. Double-click [**Install Poryaaaa AU.command**](Install%20Poryaaaa%20AU.command) in Finder. Keep your internet connection active while Terminal downloads the build dependencies. Wait for **Poryaaaa is ready**, then press Return.
+
+The installer builds for Apple silicon and Intel, signs the component locally, tests it, installs it for your account and runs Apple’s Audio Unit validator. It needs no administrator password. For a manual build, see [Building the macOS Audio Unit](#building-the-macos-audio-unit).
+
+#### Play your first note
+
+1. Open Logic Pro and create a **Software Instrument** track. Click the **Instrument** slot and choose **AU Instruments → Fyne → Poryaaaa → Stereo**.
+2. Play a MIDI keyboard or choose **Window → Show Musical Typing**. With both project fields empty, program 0 plays a built-in square wave.
+3. For game sounds, download and expand [pokeemerald](https://github.com/pret/pokeemerald) or [pokefirered](https://github.com/pret/pokefirered) separately. In Finder, select the project folder that contains `sound` and press **Option-Command-C** to copy its full path.
+4. In Poryaaaa’s **General** tab, paste the path into **Project Root**. Enter a **Voicegroup** (a bank of instruments) from that project, such as `petalburg` for Emerald. Click **Reload** and look for **Voicegroup loaded**. Send a MIDI Program Change on the same channel as your notes to choose an instrument. Program numbers start at 0.
+
+The AU saves the project path, voicegroup name and playback settings with the song. Keep the source files accessible when reopening it. Individual voice edits are temporary. To set defaults for new tracks, place an optional [`poryaaaa.cfg`](#plugin-config-reference) beside `poryaaaa.component` in `~/Library/Audio/Plug-Ins/Components/`. Leave the signed bundle intact.
+
+#### Updates and troubleshooting
+
+- **Updating the AU.** Run the installer from the newer project folder. When replacing a different build, it keeps the previous component in `~/Library/Application Support/Poryaaaa/Backups/` and preserves `poryaaaa.cfg`. If Apple’s validator rejects an update twice, the installer restores the previous version.
+- **Removing the AU.** Quit Logic, press **Shift-Command-G** in Finder, enter `~/Library/Audio/Plug-Ins/Components/` and move only `poryaaaa.component` to the Trash.
+- **Finder blocks the installer.** Check that the download came from a source you trust. See [Apple’s guidance for opening a downloaded app](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac). If the file lost its executable permission, type `/bin/bash` followed by a space in Terminal, drag the `.command` file into the window and press Return.
+- **The instrument is missing or validation failed.** Reopen Logic and check **Logic Pro → Settings → Plug-in Manager**. Select **Fyne → Poryaaaa** and click **Reset & Rescan Selection** if needed. See [Apple’s troubleshooting steps](https://support.apple.com/en-us/122179). To repeat the check in Terminal, run `auval -v aumu Pory Fyne -strict`.
+- **Voicegroup not loaded.** Check that **Project Root** points to the folder containing `sound` and that **Voicegroup** belongs to that project. Use the bank name without a file extension and press **Reload**.
 
 ### CLAP plugin in a DAW
 
@@ -196,7 +218,7 @@ The Audio Unit embeds the editor in the macOS host. The CLAP plug-in requests an
 
 ## Building
 
-Use CMake 3.27 or newer and a C11/C++17 compiler. From the repository root, fetch the pinned dependencies once.
+For manual builds, use a Git clone, CMake 3.27 or newer and a C11/C++17 compiler. From the repository root, fetch the pinned dependencies once.
 
 ```bash
 git submodule update --init --recursive
@@ -216,7 +238,7 @@ cmake --build build --target check-au --parallel 4
 
 `check-au` builds and locally signs `build/poryaaaa.component`, checks its signature and runs MIDI, audio and project recall tests. To exercise the editor in a desktop session, run `./build/poryaaaa_au_tests "$PWD/build/poryaaaa.component" --editor`. The build is for local use and has no Developer ID signature or notarization. To skip the AU when building the other tools, set `-DPORYAAAA_BUILD_AU=OFF`.
 
-After [installing the component](#audio-unit-in-logic-pro-macos), run Apple's validator from Terminal.
+To install manually, quit Logic Pro and copy the entire `build/poryaaaa.component` bundle into `~/Library/Audio/Plug-Ins/Components/` in Finder. Keep a backup of any previous version. Run Apple’s validator in Terminal, then [open the instrument in Logic](#play-your-first-note).
 
 ```bash
 auval -v aumu Pory Fyne -strict
